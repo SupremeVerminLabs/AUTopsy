@@ -1,14 +1,31 @@
-# AUTopsy (proof of concept)
+# AUTopsy (proof of concept, v0.2)
 
-Read-only OBD2 test app: voltage, stored and pending codes, RPM, coolant temperature.
-Needs a Bluetooth Classic ELM327-compatible adapter (not BLE or Wi-Fi), paired in Android settings.
-It does not clear codes or run tests.
+Read-only OBD2 scan and review app for Android. Aimed at repeat-visit ("comeback") cars: it collects what a generic
+OBD2 adapter can see, flags things worth a closer look (including problems that have not lit the dash light),
+and packages a case file you can hand to an AI model for a second opinion.
+
+**Not tested on a car yet.** Everything below has run only against a simulated adapter.
+
+## What it does
+- Full scan: stored, pending and permanent codes, warning light, readiness monitors, VIN, freeze frame, live data snapshot
+- Rule-based flags: recently cleared memory, incomplete monitors, fuel trims, charging voltage, slow warm-up,
+  overheating, MAP vs barometric, adapter vs computer voltage. Each flag is labeled MEASURED or RULE_OF_THUMB
+- Live data with min/max, to catch intermittent values
+- Complaint and "already replaced" notes carried into the report
+- Saved scans, share as text, JSON case file, or "copy AI prompt + case file" (no API key or network use in the app)
+- Demo mode with fake data, clearly marked, for trying the screens without an adapter
+
+## What it does not do
+- No clearing codes, no actuator tests, no calibrations, nothing that writes to the car
+- Generic OBD2 only: engine and emissions. Not ABS, airbag, body, or manufacturer-specific modules
+- Does not talk to Autel/OTOFIX tablets or their interfaces. It needs its own Bluetooth Classic ELM327-type adapter
+  (not BLE or Wi-Fi), paired in Android settings
+- No recall lookup yet; the AI prompt tells the model not to invent recalls or specifications
 
 ## Build
-Push these files to a GitHub repository. Open Actions, run "Build APK", download
-AUTopsy-apk and unzip it. Or run `bash build.sh` with ANDROID_HOME set.
+Push to GitHub: the "Build APK" workflow runs the tests and uploads `AUTopsy-apk`. Or run `bash build.sh`
+with `ANDROID_HOME` set. Sideloaded builds are signed with a throwaway test key; uninstall before installing a newer build.
 
 ## Notes
-Independent project, not affiliated with or endorsed by any scan tool maker.
-All code written for this project; no third-party code included.
-"No codes" covers only what generic OBD2 reports, not every module.
+Independent project, not affiliated with or endorsed by any scan tool maker. All code written for this project;
+no third-party code included. "No codes" covers only what generic OBD2 reports.

@@ -13,8 +13,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -28,6 +30,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,6 +82,56 @@ public class MainActivity extends Activity {
         includeVin = new CheckBox(this);
         includeVin.setText("Include VIN when sharing or copying");
         showHome();
+        handle(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handle(intent);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (body.getTag() == null) showHome(); // refresh capture status and counts after coming back
+    }
+
+    /** Text or a PDF shared to AUTopsy, or a long-press on the AUT button asking for the review screen. */
+    private void handle(Intent i) {
+        if (i == null) return;
+        String type = i.getType();
+        if (Intent.ACTION_SEND.equals(i.getAction()) && type != null) {
+            if (type.startsWith("text/")) {
+                String t = i.getStringExtra(Intent.EXTRA_TEXT);
+                if (t != null && !t.trim().isEmpty()) {
+                    CaptureStore.add("shared text", t);
+                    toast("Added to captures.");
+                    showCaptures();
+                }
+            } else if (type.equals("application/pdf")) {
+                Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (u != null) {
+                    try {
+                        InputStream in = getContentResolver().openInputStream(u);
+                        if (in == null) throw new IOException("could not open it");
+                        try {
+                            PdfStore.save(this, in);
+                        } finally {
+                            in.close();
+                        }
+                        toast("PDF kept.");
+                        showPdfs();
+                    } catch (IOException | RuntimeException e) {
+                        toast("Could not keep that PDF: " + e.getMessage());
+                    }
+                }
+            }
+            setIntent(new Intent());
+        } else if (i.getBooleanExtra("review", false)) {
+            showCaptures();
+            setIntent(new Intent());
+        }
     }
 
     @Override
@@ -168,6 +221,29 @@ public class MainActivity extends Activity {
                 showHistory();
             }
         });
+        body.addView(text("Read a scan tool's own screens or reports", 18));
+        if (!captureOn()) {
+            button("Turn on screen capture", new View.OnClickListener() {
+                public void onClick(View v) {
+                    openAccessibility();
+                }
+            });
+        }
+        button("Review captures (" + CaptureStore.count() + ")", new View.OnClickListener() {
+            public void onClick(View v) {
+                showCaptures();
+            }
+        });
+        button("Received PDF reports (" + PdfStore.list(this).size() + ")", new View.OnClickListener() {
+            public void onClick(View v) {
+                showPdfs();
+            }
+        });
+        body.addView(text(captureOn()
+            ? "Screen capture is on: open the scan tool and tap the blue AUT button to capture a screen. Long-press it to review."
+            : "Screen capture adds a floating AUT button that reads the text on the screen when you tap it. It is read-only. "
+            + "You can also share text or a PDF to AUTopsy, or print to \"AUTopsy (keep as PDF)\" once that printer is enabled "
+            + "in Android's printing settings.", 13));
         body.addView(text("Needs an ELM327-type adapter: Bluetooth Classic (pair it in Android settings first), "
             + "Bluetooth LE (found by searching), or Wi-Fi (join its network first). Turn the ignition on, then scan. "
             + "A scan tool's own interface (VCI) will not work.", 13));
@@ -404,6 +480,120 @@ public class MainActivity extends Activity {
                 showHome();
             }
         });
+    }
+
+    // ---- screen capture and PDFs ----
+
+    private boolean captureOn() {
+        try {
+            String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return s != null && s.contains(getPackageName() + "/");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void openAccessibility() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            toast("Find AUTopsy under installed or downloaded apps and turn it on.");
+        } catch (RuntimeException e) {
+            toast("This tablet hides Accessibility settings. Use Share or Print to AUTopsy instead.");
+        }
+    }
+
+    private void showCaptures() {
+        screen("captures");
+        final List<CaptureStore.Snapshot> snaps = CaptureStore.all();
+        final String c = complaint.getText().toString();
+        final String r = repairs.getText().toString();
+        final boolean vin = includeVin.isChecked();
+        body.addView(text("Captured screens (" + snaps.size() + ")", 24));
+        if (snaps.isEmpty()) {
+            body.addView(text("Nothing captured yet. Open the scan tool, show a code list or live data screen, and tap the AUT button. "
+                + "Captures stay in memory only and are lost when AUTopsy is closed.", 14));
+        }
+        for (Rules.Finding f : CaptureReport.findings(snaps)) body.addView(card(f));
+        body.addView(mono(CaptureReport.text(snaps, c, r, vin)));
+        button("Share report (text)", new View.OnClickListener() {
+            public void onClick(View v) {
+                share("AUTopsy screen report", CaptureReport.text(snaps, c, r, vin));
+            }
+        });
+        button("Share case file (JSON)", new View.OnClickListener() {
+            public void onClick(View v) {
+                share("AUTopsy screen case file", CaptureReport.json(snaps, c, r, vin));
+            }
+        });
+        button("Copy AI prompt + case file", new View.OnClickListener() {
+            public void onClick(View v) {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("AUTopsy", Prompt.withCase(CaptureReport.json(snaps, c, r, vin))));
+                toast("Copied. Paste it into your AI chat.");
+            }
+        });
+        button("Remove last capture", new View.OnClickListener() {
+            public void onClick(View v) {
+                CaptureStore.removeLast();
+                showCaptures();
+            }
+        });
+        button("Clear all captures", new View.OnClickListener() {
+            public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this).setMessage("Clear all captured screens?")
+                    .setPositiveButton("Clear", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int which) {
+                            CaptureStore.clear();
+                            showCaptures();
+                        }
+                    }).setNegativeButton("Cancel", null).show();
+            }
+        });
+        button("Back", new View.OnClickListener() {
+            public void onClick(View v) {
+                showHome();
+            }
+        });
+    }
+
+    private void showPdfs() {
+        screen("pdfs");
+        body.addView(text("Received PDF reports", 24));
+        body.addView(text("Print to \"AUTopsy (keep as PDF)\" or share a PDF to AUTopsy from the scan tool. PDFs stay on this tablet "
+            + "(the newest 10 are kept). A PDF is shared as it is: it may contain the VIN and customer details.", 14));
+        List<File> files = PdfStore.list(this);
+        if (files.isEmpty()) body.addView(text("None yet.", 16));
+        for (final File f : files) {
+            body.addView(text(f.getName() + "  (" + (f.length() / 1024) + " KB)", 15));
+            button("Share with AI prompt", new View.OnClickListener() {
+                public void onClick(View v) {
+                    sharePdf(f);
+                }
+            });
+            button("Delete this PDF", new View.OnClickListener() {
+                public void onClick(View v) {
+                    f.delete();
+                    showPdfs();
+                }
+            });
+        }
+        button("Back", new View.OnClickListener() {
+            public void onClick(View v) {
+                showHome();
+            }
+        });
+    }
+
+    private void sharePdf(File f) {
+        Uri u = PdfStore.uri(f);
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("application/pdf");
+        i.putExtra(Intent.EXTRA_STREAM, u);
+        i.putExtra(Intent.EXTRA_SUBJECT, "AUTopsy case PDF");
+        i.putExtra(Intent.EXTRA_TEXT, Prompt.forPdf(complaint.getText().toString(), repairs.getText().toString()));
+        i.setClipData(ClipData.newRawUri("pdf", u));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(i, "Share PDF"));
     }
 
     private View card(Rules.Finding f) {

@@ -10,6 +10,7 @@ import java.util.Locale;
 public final class Rules {
     public static final String MEASURED = "MEASURED";
     public static final String RULE_OF_THUMB = "RULE_OF_THUMB";
+    public static final String SCREEN_TEXT = "SCREEN_TEXT";
 
     public static final class Finding {
         public final String severity; // ALERT, CHECK, INFO

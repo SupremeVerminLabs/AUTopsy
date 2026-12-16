@@ -30,3 +30,24 @@ with `ANDROID_HOME` set. Sideloaded builds are signed with a throwaway test key;
 ## Notes
 Independent project, not affiliated with or endorsed by any scan tool maker. All code written for this project;
 no third-party code included. "No codes" covers only what generic OBD2 reports.
+
+## v0.4: reading a scan tool's own screens and reports
+
+Some scan tools (like the Autel OTOFIX D1 Lite and its V1 VCI) use a private protocol that AUTopsy cannot talk to directly.
+v0.4 adds ways to use what the scan tool already shows, with no adapter and no reverse engineering. All of it is read-only.
+
+1. **Screen capture.** Turn on "AUTopsy screen capture" in Android Accessibility settings (Settings > Accessibility > Installed or
+   downloaded apps). A blue **AUT** button floats over every app. Open the scan tool, show a code list or live data screen, and tap AUT:
+   AUTopsy reads the visible text, groups it into rows, and keeps it in memory. Long-press AUT to review. Drag it to move it.
+   It never taps or types, and it skips password and editable fields. Graphs and screens drawn as images cannot be read.
+   On Android 13 and newer, an app installed outside the Play Store may show "Restricted setting": open the app's info page,
+   use the menu at the top right, choose "Allow restricted settings", then turn the service on.
+2. **Share to AUTopsy.** Share text or a PDF from the scan tool to AUTopsy from its share menu.
+3. **Print to AUTopsy.** In Android's printing settings, enable the "AUTopsy (keep as PDF)" print service. Anything printed to it from an app
+   that uses Android's print dialog is saved as a PDF inside AUTopsy. A scan tool that sends prints straight to a network printer on its
+   own will not show it.
+
+Captured text is labeled `SCREEN_TEXT` in findings and `SCREEN_CAPTURE` in the case file; PDFs go to an AI app with
+the case prompt attached, and are labeled `PDF_REPORT`. Captured text is unverified (rows can be scrolled off or mislabeled), and the app says so.
+Captures stay in memory only. PDFs stay in app storage (newest 10 kept) and leave the tablet only when you share them.
+

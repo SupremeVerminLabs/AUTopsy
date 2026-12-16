@@ -5,15 +5,17 @@ BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail 
 JAR="$ANDROID_HOME/platforms/$(ls "$ANDROID_HOME/platforms" | grep -E '^android-[0-9]+$' | sort -V | tail -1)/android.jar"
 rm -rf out && mkdir -p out/classes out/test out/dex
 
-PURE=$(ls src/io/github/autopsyobd/*.java | grep -v -e MainActivity -e BtLink -e BleLink)
+PURE=$(ls src/io/github/autopsyobd/*.java | grep -v -e MainActivity -e BtLink -e BleLink -e CaptureService -e PdfPrintService -e PdfProvider -e PdfStore)
 javac -d out/test $PURE test/*.java
 java -cp out/test ObdTest
 java -cp out/test ScanTest
+java -cp out/test CaptureTest
 
 javac --release 8 -classpath "$JAR" -d out/classes src/io/github/autopsyobd/*.java
 "$BT/d8" --min-api 24 --lib "$JAR" --output out/dex $(find out/classes -name '*.class')
-"$BT/aapt2" link -o out/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml \
-  --min-sdk-version 24 --target-sdk-version 30 --version-code 3 --version-name 0.3
+"$BT/aapt2" compile --dir res -o out/res.zip
+"$BT/aapt2" link -o out/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml out/res.zip \
+  --min-sdk-version 24 --target-sdk-version 30 --version-code 4 --version-name 0.4
 (cd out/dex && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
 # Throwaway test key: uninstall the old app before installing a newer build.

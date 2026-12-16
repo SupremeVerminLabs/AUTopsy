@@ -35,6 +35,11 @@ public final class Rules {
 
     public static List<Finding> evaluate(Scan s) {
         List<Finding> f = new ArrayList<>();
+        if (!s.connected) {
+            f.add(new Finding("CHECK", MEASURED, "No car data: the scan did not connect",
+                "Nothing was read from the car, so this is not a clean bill of health. The notes say why."));
+            return f;
+        }
         Double rpm = s.live.get(0x0C);
         boolean running = rpm != null && rpm > 400;
         boolean off = rpm != null && rpm < 50;

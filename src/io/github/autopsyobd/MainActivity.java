@@ -1,5 +1,6 @@
 package io.github.autopsyobd;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
@@ -9,8 +10,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -34,12 +37,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Read-only proof of concept. Sends no clear-code, write or control commands. */
 public class MainActivity extends Activity {
-    private interface DeviceChoice {
-        void chosen(BluetoothDevice device);
+    private interface Action {
+        void go(Connector c);
     }
+
+    private static final int LOCATION_REQUEST = 7;
+    private Action pendingLe;
+    private String lastWifi = "192.168.0.10:35000";
 
     private LinearLayout body;
     private ScrollView scroll;
@@ -135,22 +143,14 @@ public class MainActivity extends Activity {
         body.addView(complaint);
         body.addView(repairs);
         body.addView(includeVin);
-        button("Full scan (Bluetooth adapter)", new View.OnClickListener() {
+        button("Full scan", new View.OnClickListener() {
             public void onClick(View v) {
-                pick(new DeviceChoice() {
-                    public void chosen(BluetoothDevice d) {
-                        runScan(d);
-                    }
-                });
+                choose(c -> runScan(c));
             }
         });
         button("Live data (min / max)", new View.OnClickListener() {
             public void onClick(View v) {
-                pick(new DeviceChoice() {
-                    public void chosen(BluetoothDevice d) {
-                        runLive(d);
-                    }
-                });
+                choose(c -> runLive(c));
             }
         });
         button("Demo scan (fake data, no adapter)", new View.OnClickListener() {
@@ -168,53 +168,162 @@ public class MainActivity extends Activity {
                 showHistory();
             }
         });
-        body.addView(text("Pair your ELM327-type Bluetooth Classic adapter in Android settings first, "
-            + "turn the ignition on, then choose a scan. Wi-Fi and BLE adapters are not supported yet.", 13));
+        body.addView(text("Needs an ELM327-type adapter: Bluetooth Classic (pair it in Android settings first), "
+            + "Bluetooth LE (found by searching), or Wi-Fi (join its network first). Turn the ignition on, then scan. "
+            + "A scan tool's own interface (VCI) will not work.", 13));
     }
 
-    private void pick(final DeviceChoice then) {
+    private void choose(final Action then) {
         if (busy) return;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
         BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
-        if (bt == null || !bt.isEnabled()) {
-            toast("Turn Bluetooth on first.");
-            return;
-        }
-        final List<BluetoothDevice> devices = new ArrayList<>(bt.getBondedDevices());
-        if (devices.isEmpty()) {
-            toast("No paired devices. Pair the adapter in Android settings.");
-            return;
-        }
-        String[] names = new String[devices.size()];
-        for (int i = 0; i < names.length; i++) names[i] = devices.get(i).getName() + "\n" + devices.get(i).getAddress();
-        new AlertDialog.Builder(this).setTitle("Choose your OBD2 adapter")
-            .setItems(names, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int which) {
-                    then.chosen(devices.get(which));
+        if (bt != null && bt.isEnabled()) {
+            Set<BluetoothDevice> bonded = bt.getBondedDevices();
+            if (bonded != null) {
+                for (final BluetoothDevice d : bonded) {
+                    final String name = d.getName() == null ? "(no name)" : d.getName();
+                    final String hint = ConnectHelp.deviceHint(name);
+                    labels.add("Bluetooth: " + name + "  " + d.getAddress() + (hint == null ? "" : "\n   (looks like a scan tool interface)"));
+                    actions.add(() -> then.go(new Connector() {
+                        public String describe() {
+                            return "Bluetooth Classic: " + name;
+                        }
+
+                        public String hint() {
+                            return hint;
+                        }
+
+                        public Link open(StringBuilder log) throws IOException {
+                            return BtLink.open(d, log);
+                        }
+                    }));
                 }
-            }).show();
+            }
+            labels.add("Bluetooth LE adapter: search nearby");
+            actions.add(() -> searchLe(then));
+        } else {
+            labels.add("Bluetooth is off (turn it on for Bluetooth adapters)");
+            actions.add(() -> toast("Turn Bluetooth on in Android settings."));
+        }
+        labels.add("Wi-Fi adapter (join its Wi-Fi network first)");
+        actions.add(() -> askWifi(then));
+        new AlertDialog.Builder(this).setTitle("How is the adapter connected?")
+            .setItems(labels.toArray(new String[0]), (dlg, which) -> actions.get(which).run()).show();
+    }
+
+    private void askWifi(final Action then) {
+        final EditText e = new EditText(this);
+        e.setText(lastWifi);
+        new AlertDialog.Builder(this).setTitle("Wi-Fi adapter address")
+            .setMessage("Most Wi-Fi adapters use 192.168.0.10:35000. Check the adapter's label or manual.")
+            .setView(e)
+            .setPositiveButton("Connect", (dlg, w) -> {
+                final ConnectHelp.HostPort hp = ConnectHelp.parse(e.getText().toString());
+                if (hp == null) {
+                    toast("Enter an address like 192.168.0.10:35000");
+                    return;
+                }
+                lastWifi = hp.toString();
+                then.go(new Connector() {
+                    public String describe() {
+                        return "Wi-Fi: " + hp;
+                    }
+
+                    public String hint() {
+                        return "Check the tablet is joined to the adapter's own Wi-Fi network, and the address and port.";
+                    }
+
+                    public Link open(StringBuilder log) throws IOException {
+                        return TcpLink.open(hp, log);
+                    }
+                });
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void searchLe(final Action then) {
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            pendingLe = then;
+            requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION}, LOCATION_REQUEST);
+            return;
+        }
+        final BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        if (bt == null) return;
+        final LinkedHashMap<String, BluetoothDevice> found = new LinkedHashMap<>();
+        final BluetoothAdapter.LeScanCallback cb = (device, rssi, record) -> {
+            synchronized (found) {
+                if (!found.containsKey(device.getAddress())) found.put(device.getAddress(), device);
+            }
+        };
+        if (!bt.startLeScan(cb)) {
+            toast("Could not start a Bluetooth LE search.");
+            return;
+        }
+        toast("Searching for 6 seconds...");
+        body.postDelayed(() -> {
+            bt.stopLeScan(cb);
+            final List<BluetoothDevice> list;
+            synchronized (found) {
+                list = new ArrayList<>(found.values());
+            }
+            if (list.isEmpty()) {
+                toast("Nothing found. Check the adapter has power, and that Location is on (Android needs it for this search).");
+                return;
+            }
+            String[] names = new String[list.size()];
+            for (int i = 0; i < names.length; i++) {
+                String n = list.get(i).getName();
+                names[i] = (n == null ? "(no name)" : n) + "  " + list.get(i).getAddress();
+            }
+            new AlertDialog.Builder(this).setTitle("Choose the Bluetooth LE adapter")
+                .setItems(names, (dlg, which) -> {
+                    final BluetoothDevice d = list.get(which);
+                    final String name = d.getName() == null ? d.getAddress() : d.getName();
+                    then.go(new Connector() {
+                        public String describe() {
+                            return "Bluetooth LE: " + name;
+                        }
+
+                        public String hint() {
+                            String h = ConnectHelp.deviceHint(name);
+                            return h != null ? h : "Bluetooth LE adapters differ; share the connection log so support can be added.";
+                        }
+
+                        public Link open(StringBuilder log) throws IOException {
+                            return BleLink.open(MainActivity.this, d, log);
+                        }
+                    });
+                }).show();
+        }, 6000);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code != LOCATION_REQUEST) return;
+        Action then = pendingLe;
+        pendingLe = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && then != null) searchLe(then);
+        else toast("Location permission is needed to search for Bluetooth LE adapters.");
     }
 
     // ---- full scan ----
 
-    private void runScan(final BluetoothDevice device) {
+    private void runScan(final Connector device) {
         if (busy) return;
         busy = true;
         screen("busy");
-        body.addView(text(device == null ? "Demo scan (fake data)" : "Scanning", 22));
+        body.addView(text(device == null ? "Demo scan (fake data)" : "Scanning via " + device.describe(), 22));
         status = text("Connecting...", 16);
         body.addView(status);
         new Thread(new Runnable() {
             public void run() {
-                BtLink bt = null;
+                Link link = null;
+                StringBuilder attempts = new StringBuilder();
                 Scan result;
                 try {
-                    Link link;
-                    if (device == null) {
-                        link = new DemoLink();
-                    } else {
-                        bt = BtLink.open(device);
-                        link = bt;
-                    }
+                    link = device == null ? new DemoLink() : device.open(attempts);
                     result = ScanRunner.run(link, device == null ? "DEMO" : "CAR", new ScanRunner.Progress() {
                         public void step(final String t) {
                             runOnUiThread(new Runnable() {
@@ -224,13 +333,16 @@ public class MainActivity extends Activity {
                             });
                         }
                     });
+                    if (!result.connected && device != null && device.hint() != null) result.notes.add(device.hint());
                 } catch (IOException e) {
                     result = new Scan();
                     result.time = System.currentTimeMillis();
-                    result.notes.add("Could not connect to the adapter: " + e.getMessage());
+                    result.notes.add("Could not connect (" + device.describe() + "): " + e.getMessage());
+                    if (device.hint() != null) result.notes.add(device.hint());
                 } finally {
-                    if (bt != null) bt.close();
+                    if (link != null) link.close();
                 }
+                result.log.insert(0, attempts);
                 final Scan done = result;
                 runOnUiThread(new Runnable() {
                     public void run() {
@@ -401,7 +513,7 @@ public class MainActivity extends Activity {
 
     // ---- live data ----
 
-    private void runLive(final BluetoothDevice device) {
+    private void runLive(final Connector device) {
         if (busy) return;
         busy = true;
         liveRunning = true;
@@ -418,16 +530,10 @@ public class MainActivity extends Activity {
         });
         new Thread(new Runnable() {
             public void run() {
-                BtLink bt = null;
+                Link link = null;
                 String end = "Stopped.";
                 try {
-                    Link link;
-                    if (device == null) {
-                        link = new DemoLink();
-                    } else {
-                        bt = BtLink.open(device);
-                        link = bt;
-                    }
+                    link = device == null ? new DemoLink() : device.open(new StringBuilder());
                     Scan s = new Scan();
                     boolean ok = ScanRunner.prepare(link, s, new ScanRunner.Progress() {
                         public void step(final String t) {
@@ -445,8 +551,9 @@ public class MainActivity extends Activity {
                     }
                 } catch (IOException e) {
                     end = "Stopped: " + e.getMessage();
+                    if (device != null && device.hint() != null) end += "\n" + device.hint();
                 } finally {
-                    if (bt != null) bt.close();
+                    if (link != null) link.close();
                 }
                 final String msg = end;
                 runOnUiThread(new Runnable() {

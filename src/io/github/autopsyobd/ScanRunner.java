@@ -25,9 +25,15 @@ public final class ScanRunner {
     public static boolean prepare(Link link, Scan s, Progress p) throws IOException {
         p.step("Starting adapter");
         String id = cmd(link, s, "ATZ");
-        if (!id.toUpperCase(Locale.US).contains("ELM")) {
-            s.notes.add("The device did not identify itself as an ELM327-compatible adapter.");
-            return false;
+        if (!ConnectHelp.looksLikeElm(id)) {
+            String ati = cmd(link, s, "ATI");
+            if (!ConnectHelp.looksLikeElm(ati)) {
+                String said = (id + " " + ati).replaceAll("\\s+", " ").trim();
+                if (said.length() > 60) said = said.substring(0, 60) + "...";
+                s.notes.add("The device answered, but not like an ELM327-type adapter (it said: \"" + said
+                    + "\"). It may be a scan tool's own interface, which this app cannot use.");
+                return false;
+            }
         }
         for (String c : new String[] {"ATE0", "ATL0", "ATH0", "ATSP0"}) cmd(link, s, c);
         s.adapterVolts = Obd.volts(cmd(link, s, "ATRV"));

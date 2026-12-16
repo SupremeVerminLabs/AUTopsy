@@ -9,7 +9,7 @@ import java.util.TimeZone;
 
 /** Builds the readable report and the JSON case file from a scan. */
 public final class Report {
-    public static final String VERSION = "AUTopsy 0.2 proof of concept";
+    public static final String VERSION = "AUTopsy 0.3 proof of concept";
     static final String SCOPE = "Scope: generic OBD2 only (engine and emissions). \"No codes\" here does not cover ABS, airbag, "
         + "body, transmission or manufacturer-specific modules. Thresholds are general rules of thumb, not factory specifications.";
 
@@ -43,6 +43,11 @@ public final class Report {
         for (Rules.Finding f : findings) {
             b.append("[").append(f.severity).append("] ").append(f.title).append('\n')
                 .append("    ").append(f.detail).append(" (").append(f.label).append(")\n");
+        }
+        if (!s.connected) {
+            b.append("\nNO CAR DATA READ\n  The scan did not connect, so codes, monitors and live data were not read.\n");
+            if (s.log.length() > 0) b.append("\nCONNECTION LOG\n").append(s.log);
+            return b.append('\n').append(SCOPE).append('\n').toString();
         }
         b.append("\nCODES\n  Stored: ").append(list(s.stored)).append("\n  Pending: ").append(list(s.pending))
             .append("\n  Permanent: ").append(list(s.permanent)).append('\n');
@@ -109,6 +114,7 @@ public final class Report {
         StringBuilder b = new StringBuilder("{\n");
         b.append("\"app\":").append(q(VERSION)).append(",\n");
         b.append("\"source\":").append(q(s.source)).append(",\n");
+        b.append("\"connected\":").append(s.connected).append(",\n");
         b.append("\"scanned_at\":").append(q(iso.format(new Date(s.time)))).append(",\n");
         b.append("\"vin\":").append(vin && s.vin != null ? q(s.vin) : "null").append(",\n");
         b.append("\"complaint\":").append(q(complaint.trim())).append(",\n");

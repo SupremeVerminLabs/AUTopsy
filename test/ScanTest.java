@@ -85,16 +85,36 @@ public class ScanTest {
         yes(cut.connected && cut.stored != null && !cut.notes.isEmpty(), "partial scan kept");
 
         // Rules on hand-built scans.
+        // Something that answers but is not an ELM327 adapter.
+        Scan vci = ScanRunner.run(c -> "MaxiVCI V1.2", "CAR", t -> { });
+        eq(false, vci.connected);
+        yes(vci.notes.get(0).contains("not like an ELM327"), "names the problem");
+        List<Rules.Finding> nf = Rules.evaluate(vci);
+        eq(1, nf.size());
+        yes(nf.get(0).title.startsWith("No car data"), "single no-data finding");
+        String vt = Report.text(vci, nf, "", "", true);
+        yes(vt.contains("NO CAR DATA READ") && !vt.contains("NOT AVAILABLE FROM THIS CAR"), "no misleading PID list");
+        // Helpers
+        yes(ConnectHelp.deviceHint("OTOFIX V1 VCI") != null && ConnectHelp.deviceHint("OBDII") == null, "vci hint");
+        eq("192.168.0.10:35000", String.valueOf(ConnectHelp.parse(" 192.168.0.10 ")));
+        eq("10.0.0.5:23", String.valueOf(ConnectHelp.parse("10.0.0.5:23")));
+        eq(null, ConnectHelp.parse("bad host:x"));
+        eq(null, ConnectHelp.parse("1.2.3.4:70000"));
+        yes(ConnectHelp.looksLikeElm("ELM327 v2.1") && ConnectHelp.looksLikeElm("STN2120 v5") && !ConnectHelp.looksLikeElm("?"), "elm detect");
+
         Scan low = new Scan();
+        low.connected = true;
         low.live.put(0x0C, 800.0);
         low.live.put(0x42, 12.6);
         yes(has(Rules.evaluate(low), "CHECK", "Charging voltage low"), "low charging");
         Scan cold = new Scan();
+        cold.connected = true;
         cold.live.put(0x0C, 900.0);
         cold.live.put(0x1F, 900.0);
         cold.live.put(0x05, 55.0);
         yes(has(Rules.evaluate(cold), "CHECK", "slow to warm"), "thermostat");
         Scan unread = new Scan();
+        unread.connected = true;
         yes(has(Rules.evaluate(unread), "CHECK", "Stored codes could not be read"), "unread codes flagged");
         System.out.println("all " + n + " scan checks passed");
     }

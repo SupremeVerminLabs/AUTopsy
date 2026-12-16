@@ -9,7 +9,7 @@ import java.util.TimeZone;
 
 /** Builds the readable report and the JSON case file from a scan. */
 public final class Report {
-    public static final String VERSION = "AUTopsy 0.4 proof of concept";
+    public static final String VERSION = "AUTopsy 0.5 proof of concept";
     static final String SCOPE = "Scope: generic OBD2 only (engine and emissions). \"No codes\" here does not cover ABS, airbag, "
         + "body, transmission or manufacturer-specific modules. Thresholds are general rules of thumb, not factory specifications.";
 

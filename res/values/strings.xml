@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="capture_description">AUTopsy shows a floating AUT button. When you tap it, AUTopsy reads the text visible on the current screen and keeps it in memory so you can review it. It never taps, types or changes anything, and it ignores password fields.</string>
+</resources>

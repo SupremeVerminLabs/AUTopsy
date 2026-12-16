@@ -9,7 +9,7 @@ import java.util.TimeZone;
 
 /** Builds the readable report and the JSON case file from a scan. */
 public final class Report {
-    public static final String VERSION = "AUTopsy 0.3 proof of concept";
+    public static final String VERSION = "AUTopsy 0.4 proof of concept";
     static final String SCOPE = "Scope: generic OBD2 only (engine and emissions). \"No codes\" here does not cover ABS, airbag, "
         + "body, transmission or manufacturer-specific modules. Thresholds are general rules of thumb, not factory specifications.";
 
@@ -77,7 +77,7 @@ public final class Report {
         return b.append('\n').append(SCOPE).append('\n').toString();
     }
 
-    private static String q(String s) {
+    static String q(String s) {
         StringBuilder b = new StringBuilder("\"");
         for (char c : s.toCharArray()) {
             if (c == '"' || c == '\\') b.append('\\').append(c);
@@ -88,7 +88,7 @@ public final class Report {
         return b.append('"').toString();
     }
 
-    private static String num(double v) {
+    static String num(double v) {
         return String.format(Locale.US, "%.2f", v);
     }
 

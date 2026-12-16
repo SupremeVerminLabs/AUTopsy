@@ -51,3 +51,11 @@ Captured text is labeled `SCREEN_TEXT` in findings and `SCREEN_CAPTURE` in the c
 the case prompt attached, and are labeled `PDF_REPORT`. Captured text is unverified (rows can be scrolled off or mislabeled), and the app says so.
 Captures stay in memory only. PDFs stay in app storage (newest 10 kept) and leave the tablet only when you share them.
 
+## v0.5: one-tap hardware test
+
+The big green button on the home screen ("HARDWARE TEST") is meant for whoever is standing at the car. Plug the adapter in, key on, tap it.
+AUTopsy tries every paired Bluetooth device (adapters first, scan tool interfaces last), then Wi-Fi at 192.168.0.10:35000, then up to three
+nearby Bluetooth LE devices, stopping at the first one that answers. It shows a single-screen readout (verdict, tablet info, what was tried,
+and what the car returned) to screenshot, with the full connection log below and a share button. It is read-only, and the VIN is cut to its
+last 6 characters on the readout.
+

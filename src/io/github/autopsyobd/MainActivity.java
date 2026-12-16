@@ -50,6 +50,10 @@ public class MainActivity extends Activity {
 
     private static final int LOCATION_REQUEST = 7;
     private Action pendingLe;
+    private boolean pendingTest;
+    private volatile boolean cancelTest;
+    private volatile boolean testRunning;
+    private String hwReadout = "", hwLog = "";
     private String lastWifi = "192.168.0.10:35000";
 
     private LinearLayout body;
@@ -136,7 +140,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (liveRunning) {
+        if (testRunning) {
+            cancelTest = true;
+            toast("Stopping...");
+        } else if (liveRunning) {
             liveRunning = false;
         } else if (body.getTag() != null) {
             showHome();
@@ -193,6 +200,17 @@ public class MainActivity extends Activity {
         body.addView(text("AUTopsy", 28));
         body.addView(text("Proof of concept. Read-only: never clears codes or runs tests. Generic OBD2 only (engine and emissions); "
             + "not tested on a car yet.", 14));
+        body.addView(text("HELLO! First time? Plug the adapter into the car (key on), then tap the green button. "
+            + "AUTopsy tries every connection by itself and shows a readout. Send a screenshot of it.", 16));
+        Button hw = button("HARDWARE TEST: click me while plugged into a car", new View.OnClickListener() {
+            public void onClick(View v) {
+                startHardwareTest();
+            }
+        });
+        hw.setBackgroundColor(0xFF2E7D32);
+        hw.setTextColor(Color.WHITE);
+        hw.setTextSize(18);
+        hw.setPadding(24, 36, 24, 36);
         body.addView(complaint);
         body.addView(repairs);
         body.addView(includeVin);
@@ -378,10 +396,278 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         if (code != LOCATION_REQUEST) return;
+        if (pendingTest) {
+            pendingTest = false;
+            runHardwareTest();
+            return;
+        }
         Action then = pendingLe;
         pendingLe = null;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && then != null) searchLe(then);
         else toast("Location permission is needed to search for Bluetooth LE adapters.");
+    }
+
+    // ---- hardware test ----
+
+    private void startHardwareTest() {
+        if (busy) return;
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            pendingTest = true;
+            toast("Allow Location so AUTopsy can search for Bluetooth LE adapters.");
+            requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION}, LOCATION_REQUEST);
+            return;
+        }
+        runHardwareTest();
+    }
+
+    private Connector btConnector(final BluetoothDevice d, final String name) {
+        return new Connector() {
+            public String describe() {
+                return "Bluetooth Classic: " + name;
+            }
+
+            public String hint() {
+                return null;
+            }
+
+            public Link open(StringBuilder log) throws IOException {
+                return BtLink.open(d, log);
+            }
+        };
+    }
+
+    private Connector bleConnector(final BluetoothDevice d, final String name) {
+        return new Connector() {
+            public String describe() {
+                return "Bluetooth LE: " + name;
+            }
+
+            public String hint() {
+                return null;
+            }
+
+            public Link open(StringBuilder log) throws IOException {
+                return BleLink.open(MainActivity.this, d, log);
+            }
+        };
+    }
+
+    private Connector wifiConnector(final ConnectHelp.HostPort hp) {
+        return new Connector() {
+            public String describe() {
+                return "Wi-Fi: " + hp;
+            }
+
+            public String hint() {
+                return null;
+            }
+
+            public Link open(StringBuilder log) throws IOException {
+                return TcpLink.open(hp, log);
+            }
+        };
+    }
+
+    private boolean listed(String key) {
+        try {
+            String v = Settings.Secure.getString(getContentResolver(), key);
+            return v != null && v.contains(getPackageName());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private List<String> deviceInfo(BluetoothAdapter bt, List<BluetoothDevice> paired) {
+        List<String> info = new ArrayList<>();
+        info.add("Tablet: " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
+        info.add("Bluetooth: " + (bt == null ? "none" : bt.isEnabled() ? "on" : "OFF"));
+        StringBuilder b = new StringBuilder();
+        for (BluetoothDevice d : paired) {
+            String n = d.getName() == null ? "(no name)" : d.getName();
+            b.append(b.length() == 0 ? "" : "; ").append(n).append(ConnectHelp.deviceHint(n) == null ? "" : " (scan tool interface)");
+        }
+        info.add("Paired Bluetooth: " + (b.length() == 0 ? "none" : b));
+        info.add("Screen capture: " + (captureOn() ? "on" : "off") + ", print service: "
+            + (listed("enabled_print_services") ? "on" : "off"));
+        return info;
+    }
+
+    private void runHardwareTest() {
+        if (busy) return;
+        busy = true;
+        testRunning = true;
+        cancelTest = false;
+        screen("busy");
+        body.addView(text("Hardware test running", 24));
+        body.addView(text("Keep the key on and stay on this screen. It can take a few minutes if nothing answers.", 14));
+        status = text("Starting...", 16);
+        body.addView(status);
+        final TextView trail = mono("");
+        body.addView(trail);
+        button("Stop test", new View.OnClickListener() {
+            public void onClick(View v) {
+                cancelTest = true;
+                status.setText("Stopping after the current attempt...");
+            }
+        });
+        new Thread(new Runnable() {
+            private boolean success;
+
+            private void tell(final String t) {
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        status.setText(t);
+                    }
+                });
+            }
+
+            private void line(final String t) {
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        trail.setText(trail.getText() + t + "\n");
+                    }
+                });
+            }
+
+            private void attempt(Connector c, List<HwTest.Attempt> attempts, StringBuilder full) {
+                tell("Trying " + c.describe());
+                Link link = null;
+                StringBuilder log = new StringBuilder();
+                Scan sc = null;
+                String err = null;
+                try {
+                    link = c.open(log);
+                    sc = ScanRunner.run(link, "CAR", new ScanRunner.Progress() {
+                        public void step(String t) {
+                            tell(t);
+                        }
+                    });
+                } catch (IOException e) {
+                    err = e.getMessage();
+                } catch (RuntimeException e) {
+                    err = e.toString();
+                } finally {
+                    if (link != null) link.close();
+                }
+                full.append("=== ").append(c.describe()).append(" ===\n").append(log);
+                if (sc != null) {
+                    for (String n : sc.notes) full.append("note: ").append(n).append('\n');
+                    full.append(sc.log);
+                }
+                if (err != null) full.append("error: ").append(err).append('\n');
+                full.append('\n');
+                HwTest.Attempt a = new HwTest.Attempt(c.describe(), sc, err);
+                attempts.add(a);
+                success = sc != null && sc.connected;
+                line((success ? "OK    " : "FAIL  ") + c.describe());
+            }
+
+            public void run() {
+                List<HwTest.Attempt> attempts = new ArrayList<>();
+                StringBuilder full = new StringBuilder();
+                BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+                List<BluetoothDevice> paired = new ArrayList<>();
+                try {
+                    if (bt != null && bt.isEnabled() && bt.getBondedDevices() != null) paired.addAll(bt.getBondedDevices());
+                } catch (RuntimeException e) {
+                    full.append("could not list paired devices: ").append(e).append('\n');
+                }
+                // adapters first, scan tool interfaces last
+                Collections.sort(paired, new java.util.Comparator<BluetoothDevice>() {
+                    public int compare(BluetoothDevice a, BluetoothDevice b) {
+                        boolean x = ConnectHelp.deviceHint(String.valueOf(a.getName())) != null;
+                        boolean y = ConnectHelp.deviceHint(String.valueOf(b.getName())) != null;
+                        return x == y ? 0 : x ? 1 : -1;
+                    }
+                });
+                List<String> info = deviceInfo(bt, paired);
+                for (BluetoothDevice d : paired) {
+                    if (cancelTest || success) break;
+                    attempt(btConnector(d, d.getName() == null ? d.getAddress() : d.getName()), attempts, full);
+                }
+                if (!cancelTest && !success) {
+                    ConnectHelp.HostPort hp = ConnectHelp.parse("192.168.0.10:35000");
+                    if (hp != null) attempt(wifiConnector(hp), attempts, full);
+                }
+                if (!cancelTest && !success && bt != null && bt.isEnabled()) {
+                    tell("Searching for Bluetooth LE adapters (6 s)");
+                    final LinkedHashMap<String, BluetoothDevice> found = new LinkedHashMap<>();
+                    final BluetoothAdapter.LeScanCallback cb = (device, rssi, record) -> {
+                        synchronized (found) {
+                            if (device.getName() != null && !found.containsKey(device.getAddress())) found.put(device.getAddress(), device);
+                        }
+                    };
+                    try {
+                        if (bt.startLeScan(cb)) {
+                            try {
+                                Thread.sleep(6000);
+                            } catch (InterruptedException ignored) {
+                            }
+                            bt.stopLeScan(cb);
+                        }
+                    } catch (RuntimeException e) {
+                        full.append("Bluetooth LE search failed: ").append(e).append('\n');
+                    }
+                    List<BluetoothDevice> le;
+                    synchronized (found) {
+                        le = new ArrayList<>(found.values());
+                    }
+                    StringBuilder names = new StringBuilder();
+                    for (BluetoothDevice d : le) names.append(names.length() == 0 ? "" : "; ").append(d.getName());
+                    info.add("Bluetooth LE nearby: " + (names.length() == 0 ? "nothing found" : names));
+                    int tried = 0;
+                    for (BluetoothDevice d : le) {
+                        if (cancelTest || success || tried >= 3) break;
+                        boolean already = false;
+                        for (BluetoothDevice p : paired) if (p.getAddress().equals(d.getAddress())) already = true;
+                        if (already) continue;
+                        tried++;
+                        attempt(bleConnector(d, d.getName()), attempts, full);
+                    }
+                }
+                final String readout = HwTest.readout(Report.VERSION, info, attempts, success && !cancelTest);
+                final String verdict = HwTest.verdict(attempts) + (cancelTest ? " (stopped early)" : "");
+                final String log = full.toString();
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        busy = false;
+                        testRunning = false;
+                        hwReadout = readout;
+                        hwLog = log;
+                        showHwResult(verdict);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showHwResult(String verdict) {
+        screen("hwtest");
+        TextView v = text(verdict, 22);
+        v.setTextColor(Color.BLACK);
+        v.setPadding(16, 16, 16, 16);
+        v.setBackgroundColor(verdict.startsWith("WORKED") ? 0xFFC8E6C9 : verdict.startsWith("CONNECTED") ? 0xFFFFF3C4 : 0xFFFFCDD2);
+        body.addView(v);
+        body.addView(mono(hwReadout));
+        body.addView(text("Take a screenshot of this screen and send it. The full connection log is below.", 14));
+        button("Share readout + full log", new View.OnClickListener() {
+            public void onClick(View x) {
+                share("AUTopsy hardware test", hwReadout + "\nFULL LOG\n" + hwLog);
+            }
+        });
+        button("Run the test again", new View.OnClickListener() {
+            public void onClick(View x) {
+                startHardwareTest();
+            }
+        });
+        button("Back", new View.OnClickListener() {
+            public void onClick(View x) {
+                showHome();
+            }
+        });
+        body.addView(text("FULL LOG", 16));
+        body.addView(mono(hwLog));
     }
 
     // ---- full scan ----

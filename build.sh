@@ -10,12 +10,13 @@ javac -d out/test $PURE test/*.java
 java -cp out/test ObdTest
 java -cp out/test ScanTest
 java -cp out/test CaptureTest
+java -cp out/test HwTestTest
 
 javac --release 8 -classpath "$JAR" -d out/classes src/io/github/autopsyobd/*.java
 "$BT/d8" --min-api 24 --lib "$JAR" --output out/dex $(find out/classes -name '*.class')
 "$BT/aapt2" compile --dir res -o out/res.zip
 "$BT/aapt2" link -o out/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml out/res.zip \
-  --min-sdk-version 24 --target-sdk-version 30 --version-code 4 --version-name 0.4
+  --min-sdk-version 24 --target-sdk-version 30 --version-code 5 --version-name 0.5
 (cd out/dex && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
 # Throwaway test key: uninstall the old app before installing a newer build.

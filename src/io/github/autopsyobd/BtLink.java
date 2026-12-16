@@ -1,88 +1,78 @@
 package io.github.autopsyobd;
 
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 
-import java.io.Closeable;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.util.UUID;
 
-/** Bluetooth Classic (SPP) connection to an ELM327-style adapter. Every wait has a time limit. */
-final class BtLink implements Link, Closeable {
+/** Bluetooth Classic (SPP). Tries three connection methods, since many cheap adapters only accept one. */
+final class BtLink {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
-    private static final long REPLY_TIMEOUT_MS = 12000;
 
-    private final BluetoothSocket socket;
-    private final InputStream in;
-    private final OutputStream out;
-
-    private BtLink(BluetoothSocket socket) throws IOException {
-        this.socket = socket;
-        this.in = socket.getInputStream();
-        this.out = socket.getOutputStream();
+    private interface Opener {
+        BluetoothSocket make() throws Exception;
     }
 
-    static BtLink open(BluetoothDevice device) throws IOException {
-        final BluetoothSocket s = device.createRfcommSocketToServiceRecord(SPP);
-        // connect() can block for a long time; closing the socket frees it.
-        Thread watchdog = new Thread(new Runnable() {
-            public void run() {
-                try {
-                    Thread.sleep(20000);
-                    s.close();
-                } catch (Exception ignored) {
+    private BtLink() {
+    }
+
+    static Link open(final BluetoothDevice device, StringBuilder log) throws IOException {
+        BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
+        if (a != null) a.cancelDiscovery(); // an active search slows or breaks connects
+        String[] names = {"standard (secure SPP)", "insecure SPP", "direct channel 1"};
+        Opener[] ways = {
+            () -> device.createRfcommSocketToServiceRecord(SPP),
+            () -> device.createInsecureRfcommSocketToServiceRecord(SPP),
+            () -> (BluetoothSocket) device.getClass().getMethod("createRfcommSocket", int.class).invoke(device, 1),
+        };
+        StringBuilder why = new StringBuilder();
+        for (int i = 0; i < ways.length; i++) {
+            log.append("Bluetooth Classic, ").append(names[i]).append(": ");
+            BluetoothSocket s = null;
+            try {
+                s = ways[i].make();
+                connect(s);
+                log.append("connected\n");
+                return new StreamLink(s.getInputStream(), s.getOutputStream(), s);
+            } catch (Exception e) {
+                Throwable t = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+                String m = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                log.append("failed: ").append(m).append('\n');
+                why.append(why.length() == 0 ? "" : "; ").append(names[i]).append(": ").append(m);
+                if (s != null) {
+                    try {
+                        s.close();
+                    } catch (IOException ignored) {
+                    }
                 }
+                try {
+                    Thread.sleep(600);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        throw new IOException("all Bluetooth Classic methods failed (" + why + ")");
+    }
+
+    private static void connect(final BluetoothSocket s) throws IOException {
+        Thread watchdog = new Thread(() -> { // connect() can block a long time; closing frees it
+            try {
+                Thread.sleep(15000);
+                s.close();
+            } catch (Exception ignored) {
             }
         });
         watchdog.setDaemon(true);
         watchdog.start();
         try {
             s.connect();
-            return new BtLink(s);
-        } catch (IOException e) {
-            try {
-                s.close();
-            } catch (IOException ignored) {
-            }
-            throw e;
         } finally {
             watchdog.interrupt();
-        }
-    }
-
-    @Override
-    public String send(String command) throws IOException {
-        while (in.available() > 0) in.read(); // drop leftovers from an earlier timed-out command
-        out.write((command + "\r").getBytes("US-ASCII"));
-        out.flush();
-        StringBuilder reply = new StringBuilder();
-        long end = System.currentTimeMillis() + REPLY_TIMEOUT_MS;
-        while (true) {
-            if (in.available() > 0) {
-                int c = in.read();
-                if (c < 0) throw new IOException("Connection closed");
-                if (c == '>') return reply.toString();
-                reply.append((char) c);
-                if (reply.length() > 4000) throw new IOException("Unexpected data from device");
-            } else {
-                if (System.currentTimeMillis() > end) throw new IOException("No reply to " + command);
-                try {
-                    Thread.sleep(15);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted");
-                }
-            }
-        }
-    }
-
-    @Override
-    public void close() {
-        try {
-            socket.close();
-        } catch (IOException ignored) {
         }
     }
 }

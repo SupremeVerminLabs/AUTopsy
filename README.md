@@ -1,4 +1,4 @@
-# AUTopsy (proof of concept, v0.2)
+# AUTopsy (proof of concept, v0.3)
 
 Read-only OBD2 scan and review app for Android. Aimed at repeat-visit ("comeback") cars: it collects what a generic
 OBD2 adapter can see, flags things worth a closer look (including problems that have not lit the dash light),
@@ -18,8 +18,9 @@ and packages a case file you can hand to an AI model for a second opinion.
 ## What it does not do
 - No clearing codes, no actuator tests, no calibrations, nothing that writes to the car
 - Generic OBD2 only: engine and emissions. Not ABS, airbag, body, or manufacturer-specific modules
-- Does not talk to Autel/OTOFIX tablets or their interfaces. It needs its own Bluetooth Classic ELM327-type adapter
-  (not BLE or Wi-Fi), paired in Android settings
+- Does not talk to a scan tool's own vehicle interface (VCI). It needs its own ELM327-type adapter:
+  Bluetooth Classic (paired in Android settings; three connection methods are tried), Bluetooth LE
+  (found by an in-app search, needs Location on), or Wi-Fi (default 192.168.0.10:35000). USB is not supported yet
 - No recall lookup yet; the AI prompt tells the model not to invent recalls or specifications
 
 ## Build

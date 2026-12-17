@@ -59,3 +59,20 @@ nearby Bluetooth LE devices, stopping at the first one that answers. It shows a 
 and what the car returned) to screenshot, with the full connection log below and a share button. It is read-only, and the VIN is cut to its
 last 6 characters on the readout.
 
+## v0.6: Feasibility Lab
+
+The blue **FEASIBILITY LAB** button walks through working out what this tablet will let AUTopsy see. Everything is read-only.
+
+- **Step 1 (look around):** which scan tool and remote apps are installed and what they expose to other apps (exported screens, services,
+  data providers, and whether each provider answers a read); report, log and data files on storage (and which text files contain trouble codes);
+  share and print options; programs listening on local ports; paired Bluetooth devices and the services they list; and whether other apps'
+  system log lines are visible. Android 10 and newer hide much of this, so it mostly matters on older Android (the D1 Lite runs Android 9).
+- **Step 2:** turn on screen capture, then tap AUT on scan tool screens. Each capture also records how the screen is built (real text, or
+  drawn as a picture) so we know whether reading screens can work at all.
+- **Step 3:** Bluetooth deep probe. Connects to each paired device, sends nothing, and records anything it says on its own, plus its
+  Bluetooth LE service list.
+- **Lab report:** a ROUTES block (YES / NO / ? for each way data could reach AUTopsy) then details, to screenshot or share.
+
+To let AUTopsy see other apps' system log lines (a possible route to the scan tool's traffic), a one-time command from a computer is needed:
+`adb shell pm grant io.github.autopsyobd android.permission.READ_LOGS`
+

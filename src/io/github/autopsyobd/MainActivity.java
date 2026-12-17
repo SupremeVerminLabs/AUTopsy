@@ -51,6 +51,8 @@ public class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 7;
     private Action pendingLe;
     private boolean pendingTest;
+    private boolean pendingProbes;
+    private static final int STORAGE_REQUEST = 8;
     private volatile boolean cancelTest;
     private volatile boolean testRunning;
     private String hwReadout = "", hwLog = "";
@@ -211,6 +213,14 @@ public class MainActivity extends Activity {
         hw.setTextColor(Color.WHITE);
         hw.setTextSize(18);
         hw.setPadding(24, 36, 24, 36);
+        Button lab = button("FEASIBILITY LAB: what can this tablet tell us?", new View.OnClickListener() {
+            public void onClick(View v) {
+                showLab(null);
+            }
+        });
+        lab.setBackgroundColor(0xFF1565C0);
+        lab.setTextColor(Color.WHITE);
+        lab.setTextSize(16);
         body.addView(complaint);
         body.addView(repairs);
         body.addView(includeVin);
@@ -395,6 +405,13 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == STORAGE_REQUEST) {
+            if (pendingProbes) {
+                pendingProbes = false;
+                runProbes();
+            }
+            return;
+        }
         if (code != LOCATION_REQUEST) return;
         if (pendingTest) {
             pendingTest = false;
@@ -405,6 +422,189 @@ public class MainActivity extends Activity {
         pendingLe = null;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && then != null) searchLe(then);
         else toast("Location permission is needed to search for Bluetooth LE adapters.");
+    }
+
+    // ---- feasibility lab ----
+
+    private void showLab(String message) {
+        screen("lab");
+        body.addView(text("Feasibility lab", 24));
+        body.addView(text("We are working out what is possible on this tablet: can AUTopsy see trouble codes from the scan tool app at all, "
+            + "and by which route? Everything here is read-only. Takes about 5 minutes.", 14));
+        body.addView(text("DO THIS, IN ORDER", 16));
+        body.addView(text("1. Tap Step 1 and wait for it to finish (up to a minute). Say Allow if it asks for storage.\n"
+            + "2. Tap Step 2 to turn on screen capture, if it is not already on (see its note).\n"
+            + "3. Open the scan tool app and connect to a car. Open the trouble codes list and tap the blue AUT button. "
+            + "Do the same on a live data screen, and on any saved report or history screen.\n"
+            + "4. If the scan tool has a Print, Share or Export button, try it once and pick AUTopsy as the printer or share target.\n"
+            + "5. Come back here and tap Step 3, wait for it to finish, then tap Show lab report. "
+            + "Take a screenshot of the top, scroll down and take another, and send both to Claude.", 14));
+        if (message != null) body.addView(text(message, 15));
+        button("Step 1: look around the tablet (apps, files, ports, Bluetooth)", new View.OnClickListener() {
+            public void onClick(View v) {
+                startProbes();
+            }
+        });
+        if (captureOn()) {
+            body.addView(text("Step 2: screen capture is ON. Open the scan tool and tap the blue AUT button on each screen.", 14));
+        } else {
+            button("Step 2: turn on screen capture", new View.OnClickListener() {
+                public void onClick(View v) {
+                    openAccessibility();
+                }
+            });
+        }
+        button("Step 3: Bluetooth deep probe (listens only, sends nothing)", new View.OnClickListener() {
+            public void onClick(View v) {
+                runDeepBluetooth();
+            }
+        });
+        button("Show lab report", new View.OnClickListener() {
+            public void onClick(View v) {
+                showLabReport();
+            }
+        });
+        button("Run the car hardware test", new View.OnClickListener() {
+            public void onClick(View v) {
+                startHardwareTest();
+            }
+        });
+        button("Back", new View.OnClickListener() {
+            public void onClick(View v) {
+                showHome();
+            }
+        });
+        body.addView(mono(ProbeLog.summary()));
+    }
+
+    private void showLabReport() {
+        screen("labreport");
+        body.addView(text("Lab report", 24));
+        body.addView(text("Screenshot this screen, scroll down, screenshot again, and send them to Claude. Or tap Share.", 14));
+        final String r = ProbeLog.report(Report.VERSION);
+        body.addView(mono(r));
+        button("Share lab report", new View.OnClickListener() {
+            public void onClick(View v) {
+                share("AUTopsy lab report", r);
+            }
+        });
+        button("Clear lab results", new View.OnClickListener() {
+            public void onClick(View v) {
+                ProbeLog.clear();
+                showLab("Cleared.");
+            }
+        });
+        button("Back to the lab", new View.OnClickListener() {
+            public void onClick(View v) {
+                showLab(null);
+            }
+        });
+    }
+
+    private void startProbes() {
+        if (busy) return;
+        if (Build.VERSION.SDK_INT >= 23
+            && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingProbes = true;
+            requestPermissions(new String[] {Manifest.permission.READ_EXTERNAL_STORAGE}, STORAGE_REQUEST);
+            return;
+        }
+        runProbes();
+    }
+
+    private interface Probe {
+        void run() throws Exception;
+    }
+
+    private void runProbes() {
+        if (busy) return;
+        busy = true;
+        screen("busy");
+        body.addView(text("Looking around the tablet", 24));
+        body.addView(text("Read-only. Please wait, this can take up to a minute.", 14));
+        status = text("Starting...", 16);
+        body.addView(status);
+        new Thread(new Runnable() {
+            private void step(final String label, Probe p) {
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        status.setText(label);
+                    }
+                });
+                try {
+                    p.run();
+                } catch (Throwable e) {
+                    ProbeLog.section("err:" + label, label + " failed", e.toString());
+                }
+            }
+
+            public void run() {
+                final Context c = MainActivity.this;
+                step("Tablet details", () -> Probes.device(c));
+                step("Installed apps", () -> Probes.apps(c));
+                step("Share and print options", () -> Probes.sharing(c));
+                step("Local connections", () -> Probes.listeners(c));
+                step("Paired Bluetooth devices", () -> Probes.bluetooth(c));
+                step("System log", () -> Probes.logcat());
+                step("Files (this is the slow one)", () -> Probes.storage(c));
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        busy = false;
+                        showLab("Step 1 finished. Carry on with step 2 and 3, or tap Show lab report.");
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void runDeepBluetooth() {
+        if (busy) return;
+        final BluetoothAdapter bt = BluetoothAdapter.getDefaultAdapter();
+        if (bt == null || !bt.isEnabled()) {
+            toast("Turn Bluetooth on first.");
+            return;
+        }
+        busy = true;
+        screen("busy");
+        body.addView(text("Bluetooth deep probe", 24));
+        body.addView(text("Listens only. If the scan tool app is connected to its adapter right now, close that app first. This can take a minute or two.", 14));
+        status = text("Starting...", 16);
+        body.addView(status);
+        new Thread(new Runnable() {
+            public void run() {
+                StringBuilder all = new StringBuilder();
+                String summary = "";
+                for (final BluetoothDevice d : new ArrayList<>(bt.getBondedDevices())) {
+                    final String name = d.getName() == null ? d.getAddress() : d.getName();
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            status.setText("Listening to " + name + " (classic)");
+                        }
+                    });
+                    String classic = BtProbe.classicListen(d);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            status.setText("Listing " + name + " (Bluetooth LE)");
+                        }
+                    });
+                    String le = BtProbe.bleDump(MainActivity.this, d);
+                    all.append(name).append("\n  Classic serial: ").append(classic).append("\n  Bluetooth LE:\n    ")
+                        .append(le.replace("\n", "\n    ")).append("\n\n");
+                    summary += (summary.isEmpty() ? "" : "; ") + name + ": classic " + (classic.startsWith("could not") ? "refused" : "opened")
+                        + ", LE " + (le.contains("service") ? "has services" : "nothing");
+                }
+                final String body2 = all.length() == 0 ? "no paired devices" : all.toString();
+                final String sum = summary.isEmpty() ? "no paired devices" : summary;
+                ProbeLog.section("bt.deep", "Bluetooth deep probe (listened only, sent nothing)", body2);
+                ProbeLog.fact("route.bt.deep", "Bluetooth deep probe", sum, null);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        busy = false;
+                        showLab("Step 3 finished. Tap Show lab report.");
+                    }
+                });
+            }
+        }).start();
     }
 
     // ---- hardware test ----

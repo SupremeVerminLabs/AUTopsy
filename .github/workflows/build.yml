@@ -1,7 +1,15 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    # Text-only changes don't need a rebuild.
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 permissions:
   contents: read
+# A newer push to the same branch stops an older, unfinished build there. Main builds always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -12,7 +20,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: bash build.sh
+      # Kept 1 day (the only copy; this workflow publishes no release). Upload problems, e.g. storage full, never fail the build.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: AUTopsy-apk
           path: out/AUTopsy.apk
+          retention-days: 1
